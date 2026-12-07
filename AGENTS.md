@@ -38,7 +38,7 @@ Use `gofmt` on edited files. Tests use the standard `testing` package, table-dri
 
 ## Packaging
 
-Read `.github/README.md` before changing CI or releases, then verify against workflow YAML. CI reads Go from `src/go.mod`. Docker builders use Go 1.26, with `final-alpine` and default `final-slim` runtime targets. Images use `CMD`, so include the executable when overriding arguments:
+Read `.github/WORKFLOWS.md` before changing CI or releases, then verify against workflow YAML. CI reads Go from `src/go.mod`. Docker builders use Go 1.26, with `final-alpine` and default `final-slim` runtime targets. Images use `CMD`, so include the executable when overriding arguments:
 
 ```sh
 docker build --target final-alpine -t go-speed-cloudflare-cli:local .

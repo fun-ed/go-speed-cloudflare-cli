@@ -8,6 +8,52 @@ Version 0.2.0 added mode and traffic summaries, terminal progress that adapts to
 
 Version 0.3.0 adds Apple measurements, the Cloudflare interactive dashboard, and Prometheus textfile output.
 
+## Apple Network Quality
+
+```sh
+go-speed-cloudflare-cli -provider apple -v
+go-speed-cloudflare-cli -provider apple -s -v
+go-speed-cloudflare-cli -provider apple -c
+go-speed-cloudflare-cli -provider apple -protocol h3 -c
+curl -fsSL https://mensura.cdn-apple.com/api/v1/gm/config | jq
+```
+
+![Terminal output from an Apple HTTP/3 run showing download, upload, idle latency, and per-direction estimated RPM in JSON](specs/apple-network-quality/cli.png)
+
+The screenshot shows one sequential macOS validation run with reduced payload limits. Results vary with the connection and Apple CDN routing.
+
+Compare repeat measurements using the same protocol and mode. The h2 and h3 load requests use different transfer sizes and scheduling.
+
+Apple mode runs download and upload in parallel by default. Use `-s` to run them sequentially or `-download` or `-upload` to select one direction. Use `-v` for measurement details and `-c` to emit one JSON object on stdout for automation. Check the exit status when reading JSON. A failed or interrupted run can still return available measurements. The JSON field names belong to this CLI.
+
+Apple measurements default to `-protocol h2`. Select `-protocol h3` for HTTP/3 over QUIC, which requires a direct outbound UDP connection. Apple mode uses the endpoints in Apple's CDN configuration. Apple controls their availability and may change them. The CLI reports estimated RPM using its own probe and throughput calculations. [Apple methodology](specs/apple-network-quality/methodology.md)
+
+An Apple run can read up to 512 MiB of download payload and queue up to 256 MiB of upload payload, plus probes and protocol overhead. The two parallel directions share a 20-second measurement window. Sequential mode allows up to 20 seconds per direction. The lite modes, WebRTC, NQS, TUI, and Prometheus output belong to Cloudflare mode.
+
+The [architecture and implementation plan](specs/apple-network-quality/plan.md) records the provider split and release verification.
+
+### CLI prompt for AI assistants
+
+Copy this prompt into an assistant that can run shell commands:
+
+```text
+Use go-speed-cloudflare-cli to measure the current machine's connection. Run
+go-speed-cloudflare-cli -version and -help first to check the installed CLI.
+Use the Cloudflare provider by default. Use -lite for a smaller Cloudflare
+run (about 115.8 MB planned payload for both directions). For Apple, run
+go-speed-cloudflare-cli -provider apple -c. Add -s for separate phases or
+-protocol h3 when the user requests QUIC. Add -download or -upload when only
+one direction is requested. Add -v for measurement details.
+
+Use Apple's JSON stdout as the results and keep stderr for diagnostics.
+Check the exit code before interpreting any results. Report available values
+with their units, and report missing fields as unavailable. Report the
+provider and, for Apple, the transport, mode, and estimated RPM. A public run
+uses real bandwidth. Follow the user's traffic budget and report when the
+selected command cannot honor it. Leave public IPs and credentials out of
+the report.
+```
+
 ## Build and run
 
 The Go module lives in `src/`. Use Go 1.26 or newer from a checkout:
@@ -72,52 +118,6 @@ To build and run the container image from the repository root:
 ```sh
 docker build --target final-alpine -t go-speed-cloudflare-cli:local .
 docker run --rm go-speed-cloudflare-cli:local ./main -lite
-```
-
-## Apple Network Quality
-
-```sh
-go-speed-cloudflare-cli -provider apple -v
-go-speed-cloudflare-cli -provider apple -s -v
-go-speed-cloudflare-cli -provider apple -c
-go-speed-cloudflare-cli -provider apple -protocol h3 -c
-curl -fsSL https://mensura.cdn-apple.com/api/v1/gm/config | jq
-```
-
-![Terminal output from an Apple HTTP/3 run showing download, upload, idle latency, and per-direction estimated RPM in JSON](specs/apple-network-quality/cli.png)
-
-The screenshot shows one sequential macOS validation run with reduced payload limits. Results vary with the connection and Apple CDN routing.
-
-Compare repeat measurements using the same protocol and mode. The h2 and h3 load requests use different transfer sizes and scheduling.
-
-Apple mode runs download and upload in parallel by default. Use `-s` to run them sequentially or `-download` or `-upload` to select one direction. Use `-v` for measurement details and `-c` to emit one JSON object on stdout for automation. Check the exit status when reading JSON. A failed or interrupted run can still return available measurements. The JSON field names belong to this CLI.
-
-Apple measurements default to `-protocol h2`. Select `-protocol h3` for HTTP/3 over QUIC, which requires a direct outbound UDP connection. Apple mode uses the endpoints in Apple's CDN configuration. Apple controls their availability and may change them. The CLI reports estimated RPM using its own probe and throughput calculations. [Apple methodology](specs/apple-network-quality/methodology.md)
-
-An Apple run can read up to 512 MiB of download payload and queue up to 256 MiB of upload payload, plus probes and protocol overhead. The two parallel directions share a 20-second measurement window. Sequential mode allows up to 20 seconds per direction. The lite modes, WebRTC, NQS, TUI, and Prometheus output belong to Cloudflare mode.
-
-The [architecture and implementation plan](specs/apple-network-quality/plan.md) records the provider split and release verification.
-
-### CLI prompt for AI assistants
-
-Copy this prompt into an assistant that can run shell commands:
-
-```text
-Use go-speed-cloudflare-cli to measure the current machine's connection. Run
-go-speed-cloudflare-cli -version and -help first to check the installed CLI.
-Use the Cloudflare provider by default. Use -lite for a smaller Cloudflare
-run (about 115.8 MB planned payload for both directions). For Apple, run
-go-speed-cloudflare-cli -provider apple -c. Add -s for separate phases or
--protocol h3 when the user requests QUIC. Add -download or -upload when only
-one direction is requested. Add -v for measurement details.
-
-Use Apple's JSON stdout as the results and keep stderr for diagnostics.
-Check the exit code before interpreting any results. Report available values
-with their units, and report missing fields as unavailable. Report the
-provider and, for Apple, the transport, mode, and estimated RPM. A public run
-uses real bandwidth. Follow the user's traffic budget and report when the
-selected command cannot honor it. Leave public IPs and credentials out of
-the report.
 ```
 
 ## Interactive dashboard
