@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1]
+
+- Show a provider menu when the CLI starts without flags in an interactive terminal.
+- Add `--apple` and `--cloudflare` to select a provider directly.
+- Support Apple measurements in the interactive dashboard with live payload, Mbps, estimated RPM, cancellation, and reruns.
+- Add Apple `--h2` and `--h3` shortcuts and accept the shared lite flags.
+- Display Apple throughput in Mbps in text output. JSON fields continue to use bit/s.
+
 ## [0.3.0]
 
 ### Added
@@ -50,3 +58,4 @@ The phase plan, timing formulas, bandwidth P90, and NQS scoring remain unchanged
 [0.2.0]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.1.0...v0.2.0
 [0.2.1]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.2.0...v0.2.1
 [0.3.0]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.2.1...v0.3.0
+[0.3.1]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.3.0...v0.3.1

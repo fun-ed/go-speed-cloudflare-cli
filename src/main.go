@@ -19,7 +19,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "0.3.0"
+var version = "0.3.1"
 
 const chromeMajorVersion = "159"
 const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeMajorVersion + ".0.0.0 Safari/537.36"
@@ -72,7 +72,11 @@ func parseOptions(args []string, stderr io.Writer) (cliOptions, error) {
 	flags := flag.NewFlagSet("go-speed-cloudflare-cli", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opts.provider, "provider", "cloudflare", "Speed test provider (cloudflare or apple)")
+	apple := flags.Bool("apple", false, "Select Apple Network Quality (--apple)")
+	cloudflare := flags.Bool("cloudflare", false, "Select Cloudflare (--cloudflare)")
 	flags.StringVar(&opts.protocol, "protocol", "h2", "Apple only: measurement protocol (h2 or h3)")
+	h2 := flags.Bool("h2", false, "Apple only: use HTTP/2 (--h2)")
+	h3 := flags.Bool("h3", false, "Apple only: use HTTP/3 over QUIC (--h3)")
 	flags.BoolVar(&opts.serial, "s", false, "Apple only: measure directions serially")
 	flags.BoolVar(&opts.verbose, "v", false, "Apple only: include measurement details")
 	flags.BoolVar(&opts.compact, "c", false, "Apple only: output JSON")
@@ -106,14 +110,23 @@ Lite limits request sizes to 10 MB, not total traffic.
 Loaded latency and UDP packet loss are enabled by default.
 
 Apple mode runs both directions in parallel. Use -s to run them sequentially.
-HTTP/2 is the default for Apple. Use -protocol h3 for HTTP/3 (QUIC).
+HTTP/2 is the default for Apple. Use --h3 for HTTP/3 (QUIC).
+Without flags, an interactive terminal shows a provider menu.
+
+Both providers: -download, -upload, -lite, -lite-download, -lite-upload,
+  -tui, -timeout, -no-color, -no-progress, -help, -version.
+Provider selection: --apple, --cloudflare, or -provider.
+Apple only: --h2, --h3, -protocol, -s, -v, -c.
+Cloudflare only: -loaded-latency, -packet-loss, -turn-creds-url,
+  -turn-server, -metrics-file.
 
 Examples:
   go-speed-cloudflare-cli -lite
   go-speed-cloudflare-cli -download -packet-loss=false
   go-speed-cloudflare-cli -download -upload -lite-download
   go-speed-cloudflare-cli -tui -lite
-  go-speed-cloudflare-cli -provider apple -protocol h3 -s -c
+  go-speed-cloudflare-cli --apple --h3 -s -c
+  go-speed-cloudflare-cli --apple --h2 -tui
 
 Flags:`)
 		flags.PrintDefaults()
@@ -127,22 +140,53 @@ Flags:`)
 	if opts.provider != "cloudflare" && opts.provider != "apple" {
 		return opts, errors.New("provider must be cloudflare or apple")
 	}
+	if *apple && *cloudflare {
+		return opts, errors.New("--apple and --cloudflare cannot be combined")
+	}
+	namedProvider := opts.provider
+	if *apple {
+		opts.provider = "apple"
+	} else if *cloudflare {
+		opts.provider = "cloudflare"
+	}
+	if *h2 && *h3 {
+		return opts, errors.New("--h2 and --h3 cannot be combined")
+	}
+	namedProtocol := opts.protocol
+	if *h3 {
+		opts.protocol = "h3"
+	} else if *h2 {
+		opts.protocol = "h2"
+	}
 	directionSpecified := false
 	var incompatible string
+	providerConflict := false
+	protocolConflict := false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "provider":
+			providerConflict = namedProvider != opts.provider
 		case "download", "upload":
 			directionSpecified = true
-		case "protocol", "s", "v", "c":
+		case "protocol":
+			protocolConflict = namedProtocol != opts.protocol
+			fallthrough
+		case "h2", "h3", "s", "v", "c":
 			if opts.provider == "cloudflare" {
 				incompatible = f.Name
 			}
-		case "lite", "lite-download", "lite-upload", "loaded-latency", "packet-loss", "turn-creds-url", "turn-server", "tui", "metrics-file":
+		case "loaded-latency", "packet-loss", "turn-creds-url", "turn-server", "metrics-file":
 			if opts.provider == "apple" {
 				incompatible = f.Name
 			}
 		}
 	})
+	if providerConflict {
+		return opts, errors.New("--apple or --cloudflare conflicts with -provider")
+	}
+	if protocolConflict {
+		return opts, errors.New("--h2 or --h3 conflicts with -protocol")
+	}
 	if incompatible != "" {
 		return opts, fmt.Errorf("-%s is incompatible with -provider %s", incompatible, opts.provider)
 	}
@@ -477,20 +521,23 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer,
 		_, _ = fmt.Fprintf(stdout, "go-speed-cloudflare-cli version %s\n", version)
 		return 0
 	}
-	if opts.provider == "apple" {
-		return runApple(ctx, opts, stdout, stderr, config.apple)
-	}
 	if opts.metricsFile != "" {
 		if _, err := metricsFileMode(opts.metricsFile); err != nil {
 			_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 2
 		}
 	}
-	if opts.tui {
+	chooseProvider := len(args) == 0
+	if opts.tui || chooseProvider {
 		if !opts.noProgress && os.Getenv("TERM") != "dumb" && isTerminal(os.Stdin) && isTerminal(stdout) && isTerminal(stderr) {
-			return runTUIContext(ctx, opts, stdout, stderr, os.Stdin, config)
+			return runTUIContext(ctx, opts, stdout, stderr, os.Stdin, config, chooseProvider)
 		}
+	}
+	if opts.tui {
 		_, _ = fmt.Fprintln(stderr, "Warning: TUI needs an interactive terminal and progress enabled; using plain output")
+	}
+	if opts.provider == "apple" {
+		return runApple(ctx, opts, stdout, stderr, config.apple, nil)
 	}
 	return runMeasurements(ctx, opts, stdout, stderr, config)
 }

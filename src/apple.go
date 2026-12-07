@@ -55,7 +55,7 @@ type appleLoadDetails struct {
 	Transfers      int    `json:"completed_transfers"`
 }
 
-func runApple(ctx context.Context, opts cliOptions, stdout, stderr io.Writer, cfg appleRunConfig) int {
+func runApple(ctx context.Context, opts cliOptions, stdout, stderr io.Writer, cfg appleRunConfig, observe func(any)) int {
 	if cfg.phaseDuration <= 0 || cfg.phaseDuration > applePhaseDuration {
 		cfg.phaseDuration = applePhaseDuration
 	}
@@ -69,10 +69,16 @@ func runApple(ctx context.Context, opts cliOptions, stdout, stderr io.Writer, cf
 	if opts.serial {
 		result.Mode = "serial"
 	}
-	if opts.verbose {
+	if opts.verbose || observe != nil {
 		result.Details = &appleDetails{}
 	}
-	failed := measureApple(ctx, opts, cfg, stderr, &result)
+	failed := measureApple(ctx, opts, cfg, stderr, &result, observe)
+	if observe != nil {
+		observe(tuiAppleResultMsg(result))
+	}
+	if !opts.verbose {
+		result.Details = nil
+	}
 	if opts.compact {
 		if err := json.NewEncoder(stdout).Encode(result); err != nil {
 			_, _ = fmt.Fprintln(stderr, "Error: could not write Apple JSON result")
@@ -91,7 +97,17 @@ func runApple(ctx context.Context, opts cliOptions, stdout, stderr io.Writer, cf
 	return 0
 }
 
-func measureApple(ctx context.Context, opts cliOptions, cfg appleRunConfig, stderr io.Writer, result *appleResult) bool {
+func measureApple(ctx context.Context, opts cliOptions, cfg appleRunConfig, stderr io.Writer, result *appleResult, observe func(any)) bool {
+	selections := [][appleDirections]bool{{opts.download, opts.upload}}
+	if opts.serial && opts.download && opts.upload {
+		selections = [][appleDirections]bool{{true, false}, {false, true}}
+	}
+	progress := func(done int, label string) {
+		if observe != nil {
+			observe(tuiProgressMsg{Done: done, Total: len(selections) + 2, Label: label})
+		}
+	}
+	progress(0, "Fetching Apple configuration")
 	configCtx, cancel := context.WithTimeout(ctx, opts.timeout)
 	urls, err := cfg.fetchConfig(configCtx)
 	cancel()
@@ -102,6 +118,7 @@ func measureApple(ctx context.Context, opts cliOptions, cfg appleRunConfig, stde
 		return true
 	}
 
+	progress(1, "Measuring idle latency")
 	var idle []float64
 	var idleErr error
 	for i := 0; i < appleIdleProbes && ctx.Err() == nil; i++ {
@@ -124,15 +141,18 @@ func measureApple(ctx context.Context, opts cliOptions, cfg appleRunConfig, stde
 		result.Details.IdleSamples = len(idle)
 	}
 
-	selections := [][appleDirections]bool{{opts.download, opts.upload}}
-	if opts.serial && opts.download && opts.upload {
-		selections = [][appleDirections]bool{{true, false}, {false, true}}
-	}
-	for _, selected := range selections {
+	for i, selected := range selections {
 		if ctx.Err() != nil {
 			break
 		}
-		phase, failures, rpm := runApplePhase(ctx, opts, cfg, urls, selected)
+		label := "Measuring download and upload"
+		if !selected[appleUpload] {
+			label = "Measuring download"
+		} else if !selected[appleDownload] {
+			label = "Measuring upload"
+		}
+		progress(i+2, label)
+		phase, failures, rpm := runApplePhase(ctx, opts, cfg, urls, selected, observe)
 		if result.Details != nil {
 			result.Details.Phases = append(result.Details.Phases, phase)
 		}
@@ -173,34 +193,41 @@ func measureApple(ctx context.Context, opts cliOptions, cfg appleRunConfig, stde
 
 func (r appleResult) print(opts cliOptions, stdout io.Writer) {
 	_, _ = fmt.Fprintln(stdout, "Apple Network Quality")
+	r.printMetrics(opts, stdout)
+	if r.Details != nil {
+		r.printDetails(stdout)
+	}
+}
+
+func (r appleResult) printMetrics(opts cliOptions, stdout io.Writer) {
 	ui := textUI{stdout: stdout}
-	metric := func(label string, value *float64, unit string) {
+	metric := func(label string, value *float64, scale float64, unit string) {
 		if value == nil {
 			ui.metric(label, 0, false, unit)
 		} else {
-			ui.metric(label, *value, true, unit)
+			ui.metric(label, *value*scale, true, unit)
 		}
 	}
-	metric("Idle latency", r.IdleLatencyMS, "ms")
+	metric("Idle latency", r.IdleLatencyMS, 1, "ms")
 	if opts.download {
-		metric("Download throughput", r.DownloadBPS, "bit/s")
+		metric("Download throughput", r.DownloadBPS, 1e-6, "Mbps")
 	}
 	if opts.upload {
-		metric("Upload throughput", r.UploadBPS, "bit/s")
+		metric("Upload throughput", r.UploadBPS, 1e-6, "Mbps")
 	}
 	if opts.download && opts.upload && !opts.serial {
-		metric("Approximate responsiveness", r.RPM, "RPM")
+		metric("Approximate responsiveness", r.RPM, 1, "RPM")
 	} else {
 		if opts.download {
-			metric("Download approximate responsiveness", r.DownloadRPM, "RPM")
+			metric("Download approximate responsiveness", r.DownloadRPM, 1, "RPM")
 		}
 		if opts.upload {
-			metric("Upload approximate responsiveness", r.UploadRPM, "RPM")
+			metric("Upload approximate responsiveness", r.UploadRPM, 1, "RPM")
 		}
 	}
-	if r.Details == nil {
-		return
-	}
+}
+
+func (r appleResult) printDetails(stdout io.Writer) {
 	_, _ = fmt.Fprintf(stdout, "Protocol: %s | Mode: %s | Idle probes: %d/%d\n", r.Protocol, r.Mode, r.Details.IdleSamples, appleIdleProbes)
 	for _, phase := range r.Details.Phases {
 		_, _ = fmt.Fprintf(stdout, "Load phase: %.2f ms, %d paired probes\n", phase.ElapsedMS, phase.ProbePairs)

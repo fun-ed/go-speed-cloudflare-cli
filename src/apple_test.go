@@ -74,12 +74,12 @@ func TestAppleFlagsOffline(t *testing.T) {
 		calls.Add(1)
 		return "127.0.0.1:1"
 	}}}
-	for _, flag := range []string{"-lite=false", "-lite-download=false", "-lite-upload=false", "-loaded-latency=false", "-packet-loss=false", "-turn-creds-url=", "-turn-server=", "-tui=false", "-metrics-file=", "-protocol=quic", "-download=false"} {
+	for _, flag := range []string{"-loaded-latency=false", "-packet-loss=false", "-turn-creds-url=", "-turn-server=", "-metrics-file=", "-protocol=quic", "-download=false"} {
 		if got := runCLIContext(context.Background(), []string{"-provider=apple", flag}, io.Discard, io.Discard, cfg); got != 2 {
 			t.Errorf("Apple %s exit = %d", flag, got)
 		}
 	}
-	for _, flag := range []string{"-protocol=h2", "-s=false", "-v=false", "-c=false", "-provider=unknown"} {
+	for _, flag := range []string{"--h2", "--h3", "-protocol=h2", "-s=false", "-v=false", "-c=false", "-provider=unknown"} {
 		if got := runCLIContext(context.Background(), []string{flag, "-timeout=20ms"}, io.Discard, io.Discard, cfg); got != 2 {
 			t.Errorf("Cloudflare %s exit = %d", flag, got)
 		}
@@ -273,9 +273,9 @@ func TestAppleCLIParallelAndSerial(t *testing.T) {
 					}
 				}
 			})
-			var args []string
+			args := []string{"--h2"}
 			if serial {
-				args = []string{"-s", "-protocol=h3"}
+				args = []string{"-s", "--h3"}
 			}
 			result, diagnostics, code := appleTestRun(t, context.Background(), cfg, args...)
 			if code != 0 || result.Provider != "apple" || result.DownloadBPS == nil || *result.DownloadBPS <= 0 || result.UploadBPS == nil || *result.UploadBPS <= 0 || result.IdleLatencyMS == nil || result.Details == nil || result.Details.IdleSamples != appleIdleProbes {
@@ -570,5 +570,45 @@ func TestAppleRPM(t *testing.T) {
 	pairs[1][1] = 400
 	if value := appleRPM(pairs); value != 4000 {
 		t.Fatalf("expected 4000 RPM after independent trimming, got %f", value)
+	}
+}
+
+func TestAppleLiteDownloadRange(t *testing.T) {
+	for _, flags := range [][]string{{"-lite"}, {"-download", "-upload", "-lite-download"}} {
+		var download, upload atomic.Int32
+		cfg := appleFixture(t, true, false, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/gm/config":
+				_, _ = io.WriteString(w, appleFixtureConfig)
+			case "/small":
+				_, _ = io.WriteString(w, "a")
+			case "/large":
+				download.Add(1)
+				if got := r.Header.Get("Range"); got != "bytes=0-9999999" {
+					t.Errorf("unexpected download range %q", got)
+				}
+				w.Header().Set("Content-Length", "128")
+				w.Header().Set("Content-Range", "bytes 0-127/128")
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = io.WriteString(w, strings.Repeat("a", 128))
+			case "/upload":
+				upload.Add(1)
+				_, _ = io.Copy(io.Discard, r.Body)
+			}
+		})
+		cfg.phaseDuration = 200 * time.Millisecond
+		result, stderr, code := appleTestRun(t, t.Context(), cfg, append(flags, "--apple")...)
+		if result.DownloadBPS == nil || download.Load() == 0 || upload.Load() == 0 {
+			t.Fatalf("lite %v did not run both directions: exit=%d stderr=%s", flags, code, stderr)
+		}
+	}
+}
+
+func TestAppleMbpsPresentation(t *testing.T) {
+	var stdout bytes.Buffer
+	result := appleResult{DownloadBPS: new(46990385.59)}
+	result.printMetrics(cliOptions{download: true}, &stdout)
+	if !strings.Contains(stdout.String(), "46.99 Mbps") {
+		t.Fatalf("unexpected throughput: %s", stdout.String())
 	}
 }

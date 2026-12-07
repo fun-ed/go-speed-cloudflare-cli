@@ -62,7 +62,7 @@ type appleWorker struct {
 	transfer   *appleTransfer
 }
 
-func runApplePhase(ctx context.Context, opts cliOptions, cfg appleRunConfig, urls appleEndpoints, selected [appleDirections]bool) (applePhaseDetails, [appleDirections]error, float64) {
+func runApplePhase(ctx context.Context, opts cliOptions, cfg appleRunConfig, urls appleEndpoints, selected [appleDirections]bool, observe func(any)) (applePhaseDetails, [appleDirections]error, float64) {
 	start := time.Now()
 	ctx, cancel := context.WithDeadline(ctx, start.Add(cfg.phaseDuration))
 	defer cancel()
@@ -94,11 +94,26 @@ func runApplePhase(ctx context.Context, opts cliOptions, cfg appleRunConfig, url
 	}
 	probes := make(chan [][2]float64, 1)
 	go func() { probes <- p.probePairs(selected) }()
+	var progress sync.WaitGroup
+	if observe != nil {
+		progress.Go(func() {
+			for waitContext(ctx, 250*time.Millisecond) {
+				p.mu.Lock()
+				update := tuiAppleLoadMsg{selected: selected, elapsedMS: appleMillis(time.Since(start))}
+				for i, direction := range p.dirs {
+					update.payload[i] = direction.payload
+				}
+				p.mu.Unlock()
+				observe(update)
+			}
+		})
+	}
 	workers.Wait()
 	if !stopWatch() {
 		<-stopped
 	}
 	pairs := <-probes
+	progress.Wait()
 	details := applePhaseDetails{ElapsedMS: appleMillis(p.stop.Sub(p.start)), ProbePairs: len(pairs)}
 	var failures [appleDirections]error
 	for i, d := range p.dirs {
@@ -214,7 +229,11 @@ func (t *appleTransfer) finish() {
 
 func (w *appleWorker) download(ctx context.Context, u *url.URL, buffer []byte, t *appleTransfer) (bool, error) {
 	p := w.phase
-	resp, err := w.conn.request(ctx, http.MethodGet, u, nil, 0, appleRequestDownload)
+	kind := appleRequestDownload
+	if p.opts.lite || p.opts.liteDownload {
+		kind = appleRequestLiteDownload
+	}
+	resp, err := w.conn.request(ctx, http.MethodGet, u, nil, 0, kind)
 	if err != nil {
 		return false, err
 	}

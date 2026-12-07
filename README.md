@@ -1,20 +1,31 @@
 # Cloudflare and Apple speed test CLI
 
-`go-speed-cloudflare-cli` defaults to Cloudflare for download and upload speed, latency, jitter, WebRTC message loss, and Network Quality Score (NQS). Select Apple to measure throughput, idle latency, and estimated responsiveness against the Apple CDN over HTTP/2 or HTTP/3.
+`go-speed-cloudflare-cli` measures Cloudflare and Apple Network Quality. Cloudflare reports throughput, latency, jitter, WebRTC message loss, and Network Quality Score (NQS). Apple reports throughput, idle latency, and estimated responsiveness over HTTP/2 or HTTP/3.
 
 See [the measurement specification](specs/speedtest.md) for the phase plan, formulas, traffic estimates, native-client limits, and pinned Cloudflare source references.
 
 Version 0.2.0 added mode and traffic summaries, terminal progress that adapts to window width and shows the latest sample, and mode examples in `-help`. It updated dependencies and the shared User-Agent to Chrome 157. Version 0.2.1 adds Makefile commands for development checks and local installation. See the [changelog](CHANGELOG.md) for release details.
 
-Version 0.3.0 adds Apple measurements, the Cloudflare interactive dashboard, and Prometheus textfile output.
+Version 0.3.1 adds the provider menu, quick provider flags, and Apple dashboard. Version 0.3.0 introduced Apple measurements, the Cloudflare dashboard, and Prometheus textfile output.
+
+## Choose a provider
+
+```sh
+go-speed-cloudflare-cli                   # Pick a provider in an interactive terminal
+go-speed-cloudflare-cli --apple           # Run Apple
+go-speed-cloudflare-cli --cloudflare      # Run Cloudflare
+```
+
+The menu appears when you run without flags in an interactive terminal. Use the arrow keys and Enter, or press `1` for Cloudflare or `2` for Apple. Press `q` to leave before any network requests. Without an interactive terminal, the no-argument command runs Cloudflare. The `-provider apple` and `-provider cloudflare` forms also work.
 
 ## Apple Network Quality
 
 ```sh
-go-speed-cloudflare-cli -provider apple -v
-go-speed-cloudflare-cli -provider apple -s -v
-go-speed-cloudflare-cli -provider apple -c
-go-speed-cloudflare-cli -provider apple -protocol h3 -c
+go-speed-cloudflare-cli --apple -v
+go-speed-cloudflare-cli --apple -s -v
+go-speed-cloudflare-cli --apple -c
+go-speed-cloudflare-cli --apple --h3 -c
+go-speed-cloudflare-cli --apple --h2 -lite
 curl -fsSL https://mensura.cdn-apple.com/api/v1/gm/config | jq
 ```
 
@@ -26,9 +37,9 @@ Compare repeat measurements using the same protocol and mode. The h2 and h3 load
 
 Apple mode runs download and upload in parallel by default. Use `-s` to run them sequentially or `-download` or `-upload` to select one direction. Use `-v` for measurement details and `-c` to emit one JSON object on stdout for automation. Check the exit status when reading JSON. A failed or interrupted run can still return available measurements. The JSON field names belong to this CLI.
 
-Apple measurements default to `-protocol h2`. Select `-protocol h3` for HTTP/3 over QUIC, which requires a direct outbound UDP connection. Apple mode uses the endpoints in Apple's CDN configuration. Apple controls their availability and may change them. The CLI reports estimated RPM using its own probe and throughput calculations. [Apple methodology](specs/apple-network-quality/methodology.md)
+Apple defaults to HTTP/2. Use `--h2` to select it explicitly or `--h3` for HTTP/3 over QUIC. The equivalent `-protocol h2` and `-protocol h3` forms also work. HTTP/3 requires direct outbound UDP. Text and dashboard speeds use Mbps. JSON `download_bps` and `upload_bps` use bit/s. Apple controls the CDN endpoints and their availability. [Apple methodology](specs/apple-network-quality/methodology.md)
 
-An Apple run can read up to 512 MiB of download payload and queue up to 256 MiB of upload payload, plus probes and protocol overhead. The two parallel directions share a 20-second measurement window. Sequential mode allows up to 20 seconds per direction. The lite modes, WebRTC, NQS, TUI, and Prometheus output belong to Cloudflare mode.
+An Apple run can read up to 512 MiB of download payload and queue up to 256 MiB of upload payload, plus probes and protocol overhead. The two parallel directions share a 20-second measurement window. Sequential mode allows up to 20 seconds per direction. Apple lite download requests use at most 10 MB per HTTP/2 request. HTTP/3 already uses 2 MiB requests. Apple uploads already use at most 4 MiB per request. Lite flags leave the total run budget in effect.
 
 The [architecture and implementation plan](specs/apple-network-quality/plan.md) records the provider split and release verification.
 
@@ -39,10 +50,10 @@ Copy this prompt into an assistant that can run shell commands:
 ```text
 Use go-speed-cloudflare-cli to measure the current machine's connection. Run
 go-speed-cloudflare-cli -version and -help first to check the installed CLI.
-Use the Cloudflare provider by default. Use -lite for a smaller Cloudflare
-run (about 115.8 MB planned payload for both directions). For Apple, run
-go-speed-cloudflare-cli -provider apple -c. Add -s for separate phases or
--protocol h3 when the user requests QUIC. Add -download or -upload when only
+Use --cloudflare to select Cloudflare explicitly. Use -lite for a smaller
+Cloudflare run (about 115.8 MB planned payload for both directions). For Apple,
+run go-speed-cloudflare-cli --apple -c. Add -s for separate phases or
+--h3 when the user requests QUIC. Add -download or -upload when only
 one direction is requested. Add -v for measurement details.
 
 Use Apple's JSON stdout as the results and keep stderr for diagnostics.
@@ -101,17 +112,17 @@ Use `make help` to list the management commands:
 
 Tests use local fixtures and do not run a public speed test. Lint uses `go run` with the version pinned by this Makefile to match CI; its first run may download the tool. `GO` and `GOFMT` can select a runtime manager, for example `make GO='mise exec -- go' GOFMT='mise exec -- gofmt' check`. `make clean` does not remove downloaded tools or the installed CLI.
 
-To install version 0.3.0 from an existing checkout:
+To install the published `v0.3.1` release from an existing checkout:
 
 ```sh
-git fetch https://github.com/fun-ed/go-speed-cloudflare-cli.git tag v0.3.0
-git switch --detach v0.3.0
+git fetch https://github.com/fun-ed/go-speed-cloudflare-cli.git tag v0.3.1
+git switch --detach v0.3.1
 make build
 sudo make install
 go-speed-cloudflare-cli -version
 ```
 
-Keep local changes committed or saved before switching versions. The version command should print `go-speed-cloudflare-cli version 0.3.0`. Use `make install-local` instead of `sudo make install` for a user-local installation. Prebuilt archives and checksums are available on the [v0.3.0 release page](https://github.com/fun-ed/go-speed-cloudflare-cli/releases/tag/v0.3.0).
+Keep local changes committed or saved before switching versions. The version command should print `go-speed-cloudflare-cli version 0.3.1`. Use `make install-local` instead of `sudo make install` for a user-local installation. Prebuilt archives and checksums are available on the [v0.3.1 release page](https://github.com/fun-ed/go-speed-cloudflare-cli/releases/tag/v0.3.1).
 
 To build and run the container image from the repository root:
 
@@ -123,10 +134,11 @@ docker run --rm go-speed-cloudflare-cli:local ./main -lite
 ## Interactive dashboard
 
 ```sh
-go-speed-cloudflare-cli -tui -lite
+go-speed-cloudflare-cli --cloudflare -tui -lite
+go-speed-cloudflare-cli --apple --h3 -tui -s
 ```
 
-`-tui` shows download and upload sample curves, provisional pooled P90 speeds, latency, jitter, packet loss, and Network Quality Score categories. Wide terminals use columns; narrow terminals stack the panels. Curves follow sample order, use independent vertical scales, and include only bandwidth samples eligible for the final P90. Loaded metrics update after completed phases establish eligibility. Missing values remain `N/A`.
+The Cloudflare dashboard shows speed curves, provisional P90 speeds, latency, jitter, WebRTC message loss, and NQS. The Apple dashboard shows the current stage, throughput in Mbps, live payload, idle latency, estimated RPM, and per-phase details. Missing values are displayed as `N/A`.
 
 | Key | Action |
 | --- | --- |
@@ -136,9 +148,9 @@ go-speed-cloudflare-cli -tui -lite
 | `r` | Start a fresh run after completion or cancellation, using the same flags |
 | `q` or `Ctrl+C` | Cancel active work, wait for cleanup, and leave the dashboard |
 
-Each rerun uses real bandwidth again. The default full/lite traffic estimates still apply. The dashboard stays open after completion; quitting restores the terminal and prints the last run's text report to stdout and warnings to stderr. Its exit code reflects that run, including 130 for cancellation.
+Each rerun uses real bandwidth. The dashboard stays open after completion. Quitting restores the terminal and writes the last report to stdout and warnings to stderr. With Apple `-c`, the last report is JSON. The exit code reflects the run, including 130 for cancellation.
 
-The dashboard requires interactive stdin, stdout, and stderr. Redirected streams, `TERM=dumb`, or `-no-progress` select the existing text output instead. `-no-color` and `NO_COLOR` disable dashboard styling while retaining terminal navigation. `-help` and `-version` stay offline even with `-tui`.
+The dashboard requires interactive stdin, stdout, and stderr. Redirected streams, `TERM=dumb`, or `-no-progress` use plain output. `-no-color` and `NO_COLOR` disable dashboard styling. `-help` and `-version` work offline.
 
 ## Prometheus metrics file
 
@@ -174,11 +186,11 @@ Invalid output paths exit 2 before measurement. A write failure exits 1 unless t
 
 ## Select Cloudflare measurements
 
-With no direction flags, the CLI runs the full download and upload plan. The plan interleaves bandwidth and idle-latency phases. The initial 100 kB download phase always completes; later bandwidth phases for a direction stop after a complete phase when its shortest successful sample takes more than one second.
+Cloudflare runs the full download and upload plan when no direction flags are set. The plan interleaves bandwidth and idle-latency phases. The initial 100 kB download phase always completes. Later bandwidth phases for a direction stop after a complete phase when its shortest successful sample takes more than one second.
 
 | Command | Selection |
 | --- | --- |
-| `go-speed-cloudflare-cli` | Full download and upload plan |
+| `go-speed-cloudflare-cli --cloudflare` | Full download and upload plan |
 | `go-speed-cloudflare-cli -download` | Download only |
 | `go-speed-cloudflare-cli -upload` | Upload only |
 | `go-speed-cloudflare-cli -lite` | Both directions, request sizes no larger than 10 MB |
@@ -190,6 +202,13 @@ With no direction flags, the CLI runs the full download and upload plan. The pla
 Lite mode limits each selected direction's bandwidth requests to 10 MB or less. It does not limit total transfer volume to 10 MB. Direction flags can be combined. Without explicit direction flags, `-lite-download` and `-lite-upload` select only their named direction. With explicit directions, they limit only the named direction, which must be selected; other selected directions remain full unless limited by `-lite` or their own lite flag.
 
 ### Other flags
+
+| Scope | Flags |
+| --- | --- |
+| Provider selection | `--apple`, `--cloudflare`, `-provider` |
+| Both | `-download`, `-upload`, `-lite`, `-lite-download`, `-lite-upload`, `-tui`, `-timeout`, `-no-progress`, `-no-color`, `-version`, `-help` |
+| Apple only | `--h2`, `--h3`, `-protocol`, `-s`, `-v`, `-c` |
+| Cloudflare only | `-loaded-latency`, `-packet-loss`, `-turn-creds-url`, `-turn-server`, `-metrics-file` |
 
 | Flag | Default | Description |
 | --- | --- | --- |

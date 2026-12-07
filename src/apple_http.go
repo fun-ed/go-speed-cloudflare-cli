@@ -173,6 +173,7 @@ type appleRequestKind uint8
 const (
 	appleRequestDefault appleRequestKind = iota
 	appleRequestDownload
+	appleRequestLiteDownload
 	appleRequestProbe
 )
 
@@ -183,9 +184,12 @@ func (c appleConn) request(ctx context.Context, method string, u *url.URL, paylo
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("User-Agent", userAgent)
+	if kind == appleRequestLiteDownload {
+		req.Header.Set("Range", "bytes=0-9999999")
+	}
 	if c.protocol == "h3" {
 		switch kind {
-		case appleRequestDownload:
+		case appleRequestDownload, appleRequestLiteDownload:
 			// Apple can queue small probes behind a bulk response on the same QUIC connection.
 			req.Header.Set("Range", "bytes=0-2097151")
 			req.Header.Set("Priority", "u=7, i")
@@ -209,6 +213,10 @@ func (c appleConn) request(ctx context.Context, method string, u *url.URL, paylo
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
+	}
+	if kind == appleRequestLiteDownload && (resp.StatusCode != http.StatusPartialContent || resp.ContentLength <= 0 || resp.ContentLength > 10_000_000) {
+		_ = resp.Body.Close()
+		return nil, errors.New("download did not honor the lite range")
 	}
 	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
 		_ = resp.Body.Close()

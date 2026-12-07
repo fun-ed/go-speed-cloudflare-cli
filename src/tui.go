@@ -25,6 +25,12 @@ type tuiPhaseMsg phaseResult
 type tuiLossMsg packetLossResult
 type tuiWarningMsg string
 type tuiMetadataMsg struct{ Location, IP string }
+type tuiAppleResultMsg appleResult
+type tuiAppleLoadMsg struct {
+	selected  [appleDirections]bool
+	payload   [appleDirections]int64
+	elapsedMS float64
+}
 type tuiFinishedMsg struct {
 	Code           int
 	Stdout, Stderr string
@@ -48,6 +54,10 @@ type tuiModel struct {
 	opts             cliOptions
 	config           cliConfig
 	styles           tuiStyles
+	selecting        bool
+	providerCursor   int
+	apple            appleResult
+	appleLoad        [appleDirections]tuiAppleLoadMsg
 	width, height    int
 	panel            int
 	viewport         viewport.Model
@@ -74,27 +84,45 @@ func newTUIModel(parent, lifetime context.Context, opts cliOptions, config cliCo
 		styles: newTUIStyles(!opts.noColor && !noColor), width: 80, height: 24,
 		viewport: viewport.New(), metadata: tuiMetadataMsg{Location: "N/A", IP: "N/A"},
 		samples: make(map[string][]sample)}
-	plan := config.phases
+	m.viewport.FillHeight = true
+	m.preparePlan()
+	m.refresh()
+	return m
+}
+
+func (m *tuiModel) preparePlan() {
+	if m.opts.provider == "apple" {
+		mode := "parallel"
+		m.progress.Total = 3
+		if m.opts.serial {
+			mode = "serial"
+			if m.opts.download && m.opts.upload {
+				m.progress.Total++
+			}
+		}
+		m.planLines = []string{"Protocol: " + m.opts.protocol + " | Mode: " + mode}
+		return
+	}
+	plan := m.config.phases
 	if plan == nil {
 		plan = defaultTestPhases()
 	}
-	plan = selectedPhases(plan, opts)
+	plan = selectedPhases(plan, m.opts)
 	m.progress.Total = 2
 	for _, p := range plan {
 		m.progress.Total += p.Count
 	}
 	var summary bytes.Buffer
-	(&textUI{stdout: &summary, stderr: io.Discard}).planSummary(opts, plan)
+	(&textUI{stdout: &summary, stderr: io.Discard}).planSummary(m.opts, plan)
 	m.planLines = strings.Split(strings.TrimSpace(summary.String()), "\n")
-	m.viewport.FillHeight = true
-	m.refresh()
-	return m
 }
 
 func (m *tuiModel) startRun() {
 	m.samples = make(map[string][]sample)
 	m.phases, m.warnings = nil, nil
 	m.loss = packetLossResult{}
+	m.apple = appleResult{}
+	m.appleLoad = [appleDirections]tuiAppleLoadMsg{}
 	m.metadata = tuiMetadataMsg{Location: "N/A", IP: "N/A"}
 	m.progress.Done, m.progress.Label = 0, "Preparing measurements"
 	m.finished, m.canceling, m.quitting, m.code = false, false, false, 0
@@ -114,7 +142,8 @@ func (m *tuiModel) startRun() {
 			previousObserver(event)
 		}
 		// Status refreshes must not delay packet sending if rendering falls behind.
-		if _, progress := event.(tuiProgressMsg); progress {
+		switch event.(type) {
+		case tuiProgressMsg, tuiAppleLoadMsg:
 			select {
 			case events <- event:
 			default:
@@ -128,7 +157,12 @@ func (m *tuiModel) startRun() {
 	}
 	go func() {
 		var stdout, stderr bytes.Buffer
-		code := runMeasurements(ctx, opts, &stdout, &stderr, config)
+		var code int
+		if opts.provider == "apple" {
+			code = runApple(ctx, opts, &stdout, &stderr, config.apple, config.observe)
+		} else {
+			code = runMeasurements(ctx, opts, &stdout, &stderr, config)
+		}
 		cancel()
 		message := tuiFinishedMsg{Code: code, Stdout: stdout.String(), Stderr: stderr.String()}
 		result <- message
@@ -153,9 +187,51 @@ func (m *tuiModel) waitEvent() tea.Cmd {
 	}
 }
 
-func (m *tuiModel) Init() tea.Cmd { return m.waitEvent() }
+func (m *tuiModel) Init() tea.Cmd {
+	if !m.selecting {
+		return m.waitEvent()
+	}
+	return func() tea.Msg {
+		select {
+		case <-m.parent.Done():
+			return tea.QuitMsg{}
+		case <-m.lifetime.Done():
+			return nil
+		}
+	}
+}
+
+func (m *tuiModel) updateProviderPicker(message tea.Msg) tea.Cmd {
+	switch msg := message.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "q", "esc":
+			return tea.Quit
+		case "ctrl+c":
+			m.code = 130
+			return tea.Quit
+		case "up", "down", "tab", "shift+tab":
+			m.providerCursor = 1 - m.providerCursor
+		case "1", "2", "enter":
+			if msg.String() != "enter" {
+				m.providerCursor = int(msg.String()[0] - '1')
+			}
+			m.opts.provider = [2]string{"cloudflare", "apple"}[m.providerCursor]
+			m.selecting = false
+			m.preparePlan()
+			m.startRun()
+			return m.waitEvent()
+		}
+	}
+	return nil
+}
 
 func (m *tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if m.selecting {
+		return m, m.updateProviderPicker(message)
+	}
 	switch msg := message.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
@@ -205,10 +281,25 @@ func (m *tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.metadata = tuiMetadataMsg{Location: tuiSafeText(msg.Location), IP: tuiSafeText(msg.IP)}
 	case tuiWarningMsg:
 		m.warnings = append(m.warnings, tuiSafeText(string(msg)))
+	case tuiAppleResultMsg:
+		m.apple = appleResult(msg)
+	case tuiAppleLoadMsg:
+		for i, enabled := range msg.selected {
+			if enabled {
+				m.appleLoad[i] = msg
+			}
+		}
 	case tuiFinishedMsg:
 		m.finished, m.code = true, msg.Code
 		m.progress.Done = m.progress.Total
 		m.progress.Label = "Results ready"
+		if m.opts.provider == "apple" {
+			for line := range strings.SplitSeq(strings.TrimSpace(msg.Stderr), "\n") {
+				if line != "" {
+					m.warnings = append(m.warnings, tuiSafeText(line))
+				}
+			}
+		}
 		m.refresh()
 		if m.quitting || m.parent.Err() != nil {
 			return m, tea.Quit
@@ -221,7 +312,7 @@ func (m *tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m.refresh()
 	switch message.(type) {
-	case tuiProgressMsg, tuiSampleMsg, tuiPhaseMsg, tuiLossMsg, tuiMetadataMsg, tuiWarningMsg:
+	case tuiProgressMsg, tuiSampleMsg, tuiPhaseMsg, tuiLossMsg, tuiMetadataMsg, tuiWarningMsg, tuiAppleResultMsg, tuiAppleLoadMsg:
 		return m, m.waitEvent()
 	}
 	return m, nil
@@ -248,8 +339,12 @@ func (m *tuiModel) header() string {
 	labels := []string{"1 Overview", "2 Measurements", fmt.Sprintf("3 Warnings (%d)", len(m.warnings))}
 	labels[m.panel] = "[" + labels[m.panel] + "]"
 	ui := &textUI{done: m.progress.Done, total: max(1, m.progress.Total)}
+	title := "Cloudflare Speed Test"
+	if m.opts.provider == "apple" {
+		title = "Apple Network Quality"
+	}
 	return strings.Join([]string{
-		m.styles.title.Render("Cloudflare Speed Test  v" + version),
+		m.styles.title.Render(title + "  v" + version),
 		m.planLines[0],
 		m.state() + " | " + m.progress.Label,
 		ui.progressLine("planned work; not an ETA", max(1, m.width-1)),
@@ -278,6 +373,15 @@ func (m *tuiModel) refresh() {
 }
 
 func (m *tuiModel) View() tea.View {
+	if m.selecting {
+		choices := []string{"1 Cloudflare (~1.266 GB planned payload)", "2 Apple Network Quality (up to 768 MiB payload)"}
+		choices[m.providerCursor] = "> " + choices[m.providerCursor]
+		choices[1-m.providerCursor] = "  " + choices[1-m.providerCursor]
+		content := strings.Join([]string{m.styles.title.Render("Choose a speed test provider"), "", choices[0], choices[1], "", "Up/down | Enter start | q quit"}, "\n")
+		view := tea.NewView(fitTUI(content, max(1, m.width-1), m.height))
+		view.AltScreen = true
+		return view
+	}
 	footer := "Tab panels | up/down scroll | c cancel | r run again | q quit"
 	if m.width < 70 {
 		footer = "Tab | c stop | r rerun | q quit"
@@ -337,6 +441,9 @@ func (m *tuiModel) speedPanel(direction string, width int) string {
 }
 
 func (m *tuiModel) overview(width int) string {
+	if m.opts.provider == "apple" {
+		return m.appleOverview(width)
+	}
 	summary := m.summary()
 	network := []string{"Network", "Unloaded latency: " + tuiMetric(summary.LatencyMs, 1, "ms"), "Unloaded jitter: " + tuiMetric(summary.JitterMs, 1, "ms")}
 	if m.opts.loadedLatency {
@@ -387,6 +494,14 @@ func (m *tuiModel) overview(width int) string {
 }
 
 func (m *tuiModel) measurements() string {
+	if m.opts.provider == "apple" {
+		if m.apple.Details == nil {
+			return "Waiting for Apple measurement details."
+		}
+		var output bytes.Buffer
+		m.apple.printDetails(&output)
+		return strings.TrimSpace(output.String())
+	}
 	if len(m.phases) == 0 {
 		return "Waiting for completed phases. Use Overview for live samples."
 	}
@@ -486,13 +601,26 @@ func fitTUI(text string, width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
-func runTUIContext(ctx context.Context, opts cliOptions, stdout, stderr io.Writer, input io.Reader, config cliConfig) int {
+func runTUIContext(ctx context.Context, opts cliOptions, stdout, stderr io.Writer, input io.Reader, config cliConfig, chooseProvider bool) int {
 	lifetime, stopEvents := context.WithCancel(context.Background())
 	defer stopEvents()
 	model := newTUIModel(ctx, lifetime, opts, config)
-	model.startRun()
+	model.selecting = chooseProvider
+	if !chooseProvider {
+		model.startRun()
+	}
 	program := tea.NewProgram(model, tea.WithInput(input), tea.WithOutput(stderr), tea.WithContext(lifetime), tea.WithoutSignalHandler())
 	_, err := program.Run()
+	if model.workerDone == nil {
+		if ctx.Err() != nil {
+			return 130
+		}
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "Warning: provider menu stopped: %v\n", err)
+			return 1
+		}
+		return model.code
+	}
 	model.cancel()
 	stopEvents()
 	<-model.workerDone

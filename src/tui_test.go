@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -230,6 +231,110 @@ func TestTUIFlagFallsBackWithoutTerminalCodes(t *testing.T) {
 	stderr.Reset()
 	if code := runCLIContext(context.Background(), []string{"-tui", "-version"}, &stdout, &stderr, cliConfig{baseURL: "http://127.0.0.1:1"}); code != 0 || stderr.Len() != 0 {
 		t.Fatal("offline version tried to start TUI")
+	}
+}
+
+func TestTUIProviderPickerStartsOnlyOnSelection(t *testing.T) {
+	var calls atomic.Int32
+	cfg := appleFixture(t, true, false, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/api/v1/gm/config":
+			_, _ = io.WriteString(w, appleFixtureConfig)
+		case "/small":
+			_, _ = io.WriteString(w, "a")
+		case "/large":
+			_, _ = io.WriteString(w, strings.Repeat("a", 128))
+		}
+	})
+	cfg.downloadCap = 128
+	opts, err := parseOptions([]string{"-download"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTUIModel(t.Context(), t.Context(), opts, cliConfig{apple: cfg})
+	m.selecting = true
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.workerDone != nil || calls.Load() != 0 || !strings.Contains(m.View().Content, "> 2 Apple Network Quality") {
+		t.Fatal("moving the selection must highlight Apple without starting a worker")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	finishTUIRun(t, m)
+	if m.selecting || m.opts.provider != "apple" || m.apple.DownloadBPS == nil || !strings.Contains(m.View().Content, "Download throughput") {
+		t.Fatal("selecting Apple did not display the Apple measurement")
+	}
+	m.Update(tea.KeyPressMsg{Code: '2'})
+	if !strings.Contains(m.View().Content, "paired probes") {
+		t.Fatal("Apple measurement details were lost")
+	}
+	started := make(chan struct{})
+	m.config.apple = appleFixture(t, true, false, func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	})
+	m.Update(tea.KeyPressMsg{Code: 'r'})
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		m.cancel()
+		t.Fatal("Apple rerun did not start")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'q'})
+	if cmd := finishTUIRun(t, m); cmd == nil || m.code != 130 {
+		t.Fatal("Apple quit did not join the canceled rerun")
+	}
+}
+
+func TestAppleTUIOverviewShowsLiveAndFinalMetrics(t *testing.T) {
+	opts, err := parseOptions([]string{"--apple", "-no-color"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTUIModel(t.Context(), t.Context(), opts, cliConfig{})
+	m.Update(tuiAppleLoadMsg{selected: [appleDirections]bool{true, true}, payload: [appleDirections]int64{1 << 20, 1 << 19}, elapsedMS: 1000})
+	wide := m.appleOverview(100)
+	for _, value := range []string{"8.39 Mbps", "4.19 Mbps", "1.00 MiB payload", "0.50 MiB payload"} {
+		if !strings.Contains(wide, value) {
+			t.Errorf("missing live value %q: %s", value, wide)
+		}
+	}
+	m.Update(tuiAppleResultMsg{Provider: "apple", DownloadBPS: new(46990385.59), RPM: new(150.0)})
+	narrow := m.appleOverview(28)
+	if !strings.Contains(narrow, "46.99 Mbps") || !strings.Contains(narrow, "150.00 RPM") || strings.Contains(narrow, "8.39 Mbps") {
+		t.Fatalf("narrow view did not show final values: %s", narrow)
+	}
+}
+
+func TestProviderShortcutsAndRedirectedAppleDashboard(t *testing.T) {
+	for flag, want := range map[string]string{"--apple": "apple", "--cloudflare": "cloudflare"} {
+		opts, err := parseOptions([]string{flag, "-tui"}, io.Discard)
+		if err != nil || opts.provider != want || !opts.tui {
+			t.Errorf("%s returned %+v, %v", flag, opts, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"--apple", "--cloudflare"}, {"--apple", "-provider=cloudflare"}, {"--cloudflare", "-provider=apple"},
+		{"--apple", "--h2", "--h3"}, {"--apple", "--h3", "-protocol=h2"}, {"--cloudflare", "--h3"},
+	} {
+		if code := runCLIContext(t.Context(), args, io.Discard, io.Discard, cliConfig{}); code != 2 {
+			t.Errorf("conflicting provider flags %v returned exit %d", args, code)
+		}
+	}
+	cfg := appleFixture(t, true, false, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	var stdout, stderr bytes.Buffer
+	code := runCLIContext(t.Context(), []string{"--apple", "-tui", "-c"}, &stdout, &stderr, cliConfig{apple: cfg})
+	var result appleResult
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.Provider != "apple" || code != 1 || !strings.Contains(stderr.String(), "using plain output") || strings.ContainsAny(stderr.String(), "\r\x1b") {
+		t.Fatalf("redirected Apple run returned exit=%d, stdout=%s, stderr=%s", code, stdout.String(), stderr.String())
+	}
+	cloudflare, _, _ := cliFixture(t, false, false)
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLIContext(t.Context(), nil, &stdout, &stderr, cliConfig{baseURL: cloudflare.URL, phases: smallCLIPlan()})
+	if code != 0 || !strings.Contains(stdout.String(), "Cloudflare Speed Test") || strings.ContainsAny(stdout.String()+stderr.String(), "\r\x1b") {
+		t.Fatalf("redirected default returned exit=%d, stdout=%s, stderr=%s", code, stdout.String(), stderr.String())
 	}
 }
 
