@@ -2,7 +2,7 @@
 
 ## Project and source of truth
 
-Go CLI for Cloudflare HTTP speed tests, UDP-relayed WebRTC message loss, and Network Quality Score experience categories. Read `specs/speedtest.md` before changing measurements or scoring; it pins the upstream methodology and explains native-client differences. Read `README.md` for supported flags and traffic estimates.
+Go CLI for Cloudflare and Apple speed tests. Read `specs/speedtest.md` before changing Cloudflare measurements or scoring. Read `specs/apple-network-quality/methodology.md` before changing Apple setup, transports, or measurements. Read `README.md` for supported flags and traffic estimates.
 
 The single `package main` and Go module live in `src/`. Run Go tooling there, not at the repository root. There is no service, frontend, persistent storage, or configuration-file layer. Preserve unrelated local `.serena/` tooling state.
 
@@ -51,4 +51,4 @@ Run GoReleaser from `src/` with `--config ../.goreleaser.yml`; its `main: .` ref
 
 Live runs disclose public IP/location and consume real bandwidth. Full scheduled payload is about 1.266 GB before retries; lite is a per-request-size limit, not a total traffic budget. Lone `-lite-download` or `-lite-upload` selects its direction. Loaded latency and packet loss default on; disable explicitly for isolated live HTTP checks. TURN needs outbound UDP and temporary credentials. Never record credential responses, tokens, cookies, or public IPs in documentation or memory.
 
-Metadata failure alone is a warning. Actual measurement failure produces exit 1 while later independent phases continue. Invalid arguments exit 2; cancellation exits 130. N/A from eligibility filtering or missing derived-score inputs is not a fabricated zero. Dependency manifests are authoritative; native HTTP uses the standard library and WebRTC uses Pion. Keep dependency changes deliberate and preserve the CGO-disabled release path.
+Metadata failure alone is a warning. Actual measurement failure produces exit 1 while later independent phases continue. Invalid arguments exit 2; cancellation exits 130. N/A from eligibility filtering or missing derived-score inputs is not a fabricated zero. Dependency manifests are authoritative. Preserve the CGO-disabled release path for both providers.

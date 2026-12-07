@@ -1,0 +1,19 @@
+<mxGraphModel adaptiveColors="auto" page="1" pageWidth="1040" pageHeight="360">
+  <root>
+    <mxCell id="0"/>
+    <mxCell id="1" parent="0"/>
+    <mxCell id="cli" value="CLI flags&#xa;Select provider" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="160" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="cf" value="Cloudflare speed test&#xa;Existing flow and output" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;" vertex="1" parent="1"><mxGeometry x="220" y="40" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="apple" value="Apple speed test&#xa;Validate v1 config" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;" vertex="1" parent="1"><mxGeometry x="220" y="160" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="config" value="Apple CDN config&#xa;URLs and edge host" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F2F4F7;strokeColor=#B8C0CC;" vertex="1" parent="1"><mxGeometry x="220" y="280" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="load" value="Idle probes and load&#xa;Parallel or sequential" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;" vertex="1" parent="1"><mxGeometry x="400" y="160" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="cdn" value="Apple CDN endpoints&#xa;Probes and transfers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F2F4F7;strokeColor=#B8C0CC;" vertex="1" parent="1"><mxGeometry x="400" y="280" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="out" value="Text or JSON&#xa;Throughput, latency, RPM" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;" vertex="1" parent="1"><mxGeometry x="580" y="160" width="140" height="60" as="geometry"/></mxCell>
+    <mxCell id="e1" value="Default" edge="1" source="cli" target="cf" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;defaultLabelBackgroundColor=page;exitX=0.5;exitY=0;entryX=0;entryY=0.5;"><mxGeometry relative="1" as="geometry"/></mxCell>
+    <mxCell id="e2" value="apple" edge="1" source="cli" target="apple" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;defaultLabelBackgroundColor=page;"><mxGeometry x="-0.1" y="-9" relative="1" as="geometry"/></mxCell>
+    <mxCell id="e3" value="HTTP/2" edge="1" source="apple" target="config" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;defaultLabelBackgroundColor=page;startArrow=classic;"><mxGeometry relative="1" as="geometry"/></mxCell>
+    <mxCell id="e4" edge="1" source="apple" target="load" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;defaultLabelBackgroundColor=page;"><mxGeometry relative="1" as="geometry"/></mxCell>
+    <mxCell id="e5" value="HTTP/2 or HTTP/3" edge="1" source="load" target="cdn" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;defaultLabelBackgroundColor=page;startArrow=classic;"><mxGeometry relative="1" as="geometry"/></mxCell>
+    <mxCell id="e6" edge="1" source="load" target="out" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;defaultLabelBackgroundColor=page;"><mxGeometry relative="1" as="geometry"/></mxCell>
+  </root>
+</mxGraphModel>

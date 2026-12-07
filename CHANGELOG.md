@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.3.0-dev (unreleased)
+## [0.3.0]
 
 ### Added
 
+- Add `-provider apple` for Apple CDN measurements with HTTP/2 or HTTP/3 over QUIC. Use `-s` for sequential phases, `-v` for details, and `-c` for JSON. Exit codes distinguish success, measurement failure, invalid arguments, and cancellation.
 - Add an optional interactive TUI with speed curves, provisional P90, network metrics, measurement details, warnings, cancellation, and reruns.
 - Add `-metrics-file` for Prometheus textfile snapshots after each completed, failed, or canceled run, including TUI reruns.
 - Export measurement availability, native NQS points, outcome, completion time, and build version without connection-identifying labels.
@@ -11,7 +12,9 @@
 
 ### Changed
 
-- Bump the source development version to 0.3.0-dev to distinguish it from published 0.2.1 binaries.
+- Update the Go dependencies within their existing major versions.
+- Add `github.com/quic-go/quic-go` v0.66.0 for HTTP/3.
+- Send the Chrome 159 User-Agent on Cloudflare and Apple HTTP requests.
 - Disable ANSI progress and colors on `TERM=dumb` terminals.
 
 
@@ -46,3 +49,4 @@ The phase plan, timing formulas, bandwidth P90, and NQS scoring remain unchanged
 
 [0.2.0]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.1.0...v0.2.0
 [0.2.1]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.2.0...v0.2.1
+[0.3.0]: https://github.com/fun-ed/go-speed-cloudflare-cli/compare/v0.2.1...v0.3.0

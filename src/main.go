@@ -19,9 +19,9 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "0.3.0-dev"
+var version = "0.3.0"
 
-const chromeMajorVersion = "157"
+const chromeMajorVersion = "159"
 const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeMajorVersion + ".0.0.0 Safari/537.36"
 const cloudflareBaseURL = "https://speed.cloudflare.com"
 
@@ -37,6 +37,11 @@ type Location struct {
 }
 
 type cliOptions struct {
+	provider      string
+	protocol      string
+	serial        bool
+	verbose       bool
+	compact       bool
 	download      bool
 	upload        bool
 	lite          bool
@@ -55,6 +60,7 @@ type cliOptions struct {
 }
 
 type cliConfig struct {
+	apple      appleRunConfig
 	baseURL    string
 	phases     []phase
 	packetLoss func(context.Context, *http.Client, packetLossConfig, func(int)) packetLossResult
@@ -65,6 +71,11 @@ func parseOptions(args []string, stderr io.Writer) (cliOptions, error) {
 	var opts cliOptions
 	flags := flag.NewFlagSet("go-speed-cloudflare-cli", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.StringVar(&opts.provider, "provider", "cloudflare", "Speed test provider (cloudflare or apple)")
+	flags.StringVar(&opts.protocol, "protocol", "h2", "Apple only: measurement protocol (h2 or h3)")
+	flags.BoolVar(&opts.serial, "s", false, "Apple only: measure directions serially")
+	flags.BoolVar(&opts.verbose, "v", false, "Apple only: include measurement details")
+	flags.BoolVar(&opts.compact, "c", false, "Apple only: output JSON")
 	flags.BoolVar(&opts.download, "download", false, "Test download speed only")
 	flags.BoolVar(&opts.upload, "upload", false, "Test upload speed only")
 	flags.BoolVar(&opts.lite, "lite", false, "Limit selected directions to requests up to 10MB, not total traffic")
@@ -83,7 +94,7 @@ func parseOptions(args []string, stderr io.Writer) (cliOptions, error) {
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, `Usage: go-speed-cloudflare-cli [flags]
 
-Modes (directions can be combined):
+Cloudflare modes (directions can be combined):
   (no flags)       Full download + upload (~1.266 GB planned payload)
   -lite            Lite download + upload (~115.8 MB planned payload)
   -download        Download only
@@ -94,11 +105,15 @@ Modes (directions can be combined):
 Lite limits request sizes to 10 MB, not total traffic.
 Loaded latency and UDP packet loss are enabled by default.
 
+Apple mode runs both directions in parallel. Use -s to run them sequentially.
+HTTP/2 is the default for Apple. Use -protocol h3 for HTTP/3 (QUIC).
+
 Examples:
   go-speed-cloudflare-cli -lite
   go-speed-cloudflare-cli -download -packet-loss=false
   go-speed-cloudflare-cli -download -upload -lite-download
   go-speed-cloudflare-cli -tui -lite
+  go-speed-cloudflare-cli -provider apple -protocol h3 -s -c
 
 Flags:`)
 		flags.PrintDefaults()
@@ -108,6 +123,31 @@ Flags:`)
 	}
 	if flags.NArg() != 0 {
 		return opts, fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	if opts.provider != "cloudflare" && opts.provider != "apple" {
+		return opts, errors.New("provider must be cloudflare or apple")
+	}
+	directionSpecified := false
+	var incompatible string
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "download", "upload":
+			directionSpecified = true
+		case "protocol", "s", "v", "c":
+			if opts.provider == "cloudflare" {
+				incompatible = f.Name
+			}
+		case "lite", "lite-download", "lite-upload", "loaded-latency", "packet-loss", "turn-creds-url", "turn-server", "tui", "metrics-file":
+			if opts.provider == "apple" {
+				incompatible = f.Name
+			}
+		}
+	})
+	if incompatible != "" {
+		return opts, fmt.Errorf("-%s is incompatible with -provider %s", incompatible, opts.provider)
+	}
+	if opts.provider == "apple" && opts.protocol != "h2" && opts.protocol != "h3" {
+		return opts, errors.New("protocol for Apple must be h2 or h3")
 	}
 	if opts.showVersion {
 		return opts, nil
@@ -121,12 +161,6 @@ Flags:`)
 			return opts, errors.New("TURN credentials URL must be an absolute HTTP(S) URL without user information or fragment")
 		}
 	}
-	directionSpecified := false
-	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "download" || f.Name == "upload" {
-			directionSpecified = true
-		}
-	})
 	if directionSpecified {
 		if !opts.download && !opts.upload {
 			return opts, errors.New("at least one direction must be selected")
@@ -442,6 +476,9 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if opts.showVersion {
 		_, _ = fmt.Fprintf(stdout, "go-speed-cloudflare-cli version %s\n", version)
 		return 0
+	}
+	if opts.provider == "apple" {
+		return runApple(ctx, opts, stdout, stderr, config.apple)
 	}
 	if opts.metricsFile != "" {
 		if _, err := metricsFileMode(opts.metricsFile); err != nil {
